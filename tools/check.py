@@ -112,6 +112,34 @@ try:
     gl=gp.get_by_role("link",name="Browse as a guest").bounding_box(); ga=gp.locator(".guest-arrow").bounding_box(); ok("guest button fits a phone with its arrow inside",gl["x"]>=0 and gl["x"]+gl["width"]<=390 and ga["x"]+ga["width"]<=gl["x"]+gl["width"] and gl["height"]>=44,gl); gp.close()
     ok("the footer has no Pause motion button",pg.get_by_role("button",name=re.compile("Pause motion|Play motion")).count()==0)
     mo=b.new_page(viewport={"width":1280,"height":900}); mo.goto(U+"me"); mo.wait_for_timeout(900); mo.get_by_role("switch",name="Reduce motion").click(); mo.wait_for_timeout(200); ok("Reduce motion in Settings stops movement",mo.evaluate("document.documentElement.classList.contains('motion-off')")); mo.get_by_role("switch",name="Reduce motion").click(); mo.close()
+    # ---- a phone with its animations turned off (Android "Remove animations", or animation scale off): whatever opens must still be SEEN.
+    # Being in the page is not enough: an animation frozen on its first frame leaves a sheet in the page and fully transparent.
+    HID="""()=>{const out=[];for(const e of document.querySelectorAll('body *')){const c=getComputedStyle(e);if(c.animationName==='none'||c.visibility==='hidden'||!e.getClientRects().length||/xpfly/.test(c.animationName))continue;
+      if(parseFloat(c.opacity)<0.05)out.push((e.getAttribute('role')||e.tagName.toLowerCase())+'.'+String(e.className).slice(0,28)+' ['+c.animationName+' '+c.animationPlayState+']')}return out}"""
+    SEEN="""(sel)=>{const e=document.querySelector(sel);if(!e)return 'missing';let o=1;for(let n=e;n&&n.nodeType===1;n=n.parentElement)o*=parseFloat(getComputedStyle(n).opacity);const r=e.getBoundingClientRect();
+      return o>=0.99&&getComputedStyle(e).visibility==='visible'&&r.width>0&&r.height>0?'seen':'not seen, opacity '+o.toFixed(2)}"""
+    cm=b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,reduced_motion="reduce",permissions=["clipboard-read","clipboard-write"]); m=cm.new_page(); merr=[]; m.on("pageerror",lambda e:merr.append(str(e)))
+    def seen(what,sel): v=m.evaluate(SEEN,sel); ok("animations off: "+what+" can be seen",v=="seen",v)
+    def clear(where): v=m.evaluate(HID); ok("animations off: nothing is left invisible "+where,not v,v[:4])
+    m.goto(U+"mart"); m.wait_for_timeout(1300); ok("animations off: the site notices the phone's setting",m.evaluate("document.documentElement.classList.contains('motion-off')"))
+    m.get_by_role("button",name="Take on credit").first.tap(); m.wait_for_timeout(500); seen("the prompt sheet","[role=dialog]"); seen("the shade behind the sheet","[role=dialog] pre.code"); clear("on the open sheet")
+    m.locator("[role=dialog]").get_by_role("button",name=re.compile("^Copy")).first.tap(); m.wait_for_timeout(400); seen("the small message after Copy","[aria-live=polite] > div")
+    m.get_by_role("button",name="I confirmed in my agent").tap(); m.wait_for_timeout(2600); ok("animations off: the sheet reaches its result","Promise made" in m.locator("[role=dialog]").inner_text()); clear("on the finished sheet"); m.keyboard.press("Escape"); m.wait_for_timeout(300)
+    m.goto(U+"tasks"); m.wait_for_timeout(1300); ci=m.get_by_role("button",name=re.compile("^Check in")).first
+    if ci.count() and ci.is_enabled():
+        ci.tap(); m.wait_for_timeout(500); seen("the check-in sheet","[role=dialog]"); m.get_by_role("button",name="I confirmed in my agent").tap(); m.wait_for_timeout(2600); clear("after a check-in, on the sheet"); m.keyboard.press("Escape"); m.wait_for_timeout(300)
+    clear("on Task Hub after a check-in")
+    m.locator("main button[aria-expanded][aria-controls]:has(svg)").first.tap(); m.wait_for_timeout(300); seen("an info note","[role=note]"); m.keyboard.press("Escape")
+    m.locator("#t-build").tap(); m.wait_for_timeout(500); seen("the Build your town window","[role=dialog]"); clear("in the town window"); m.keyboard.press("Escape"); m.wait_for_timeout(300)
+    m.goto(U+"me"); m.wait_for_timeout(1200); m.get_by_role("button",name="Details").first.tap(); m.wait_for_timeout(300); seen("an IOU's details","main li dl"); clear("on My IOUs")
+    m.goto(U+"trust"); m.wait_for_timeout(1000); m.get_by_role("button",name=re.compile("API for developers")).tap(); m.wait_for_timeout(300); seen("the API for developers part","#t-dev")
+    m.goto(U+"home"); m.wait_for_timeout(2600); clear("on Home"); m.get_by_role("button",name="How it works").first.tap(); m.wait_for_timeout(500); seen("the tour","[role=dialog]"); clear("on the tour's first slide")
+    for i in range(5): m.get_by_role("button",name="Next").tap(); m.wait_for_timeout(250)
+    clear("on the tour's last slide"); m.keyboard.press("Escape"); m.wait_for_timeout(200)
+    for pgname in PAGES: m.goto(U+pgname); m.wait_for_timeout(1100); m.evaluate("scrollTo(0,document.body.scrollHeight)"); m.wait_for_timeout(500); clear("on "+pgname[:8])
+    g2=cm.new_page(); g2.goto(G+"home"); g2.wait_for_timeout(1500); g2.get_by_role("button",name="No Agent ID yet?").tap(); g2.wait_for_timeout(400); v=g2.evaluate(SEEN,"[role=dialog]"); ok("animations off: a guest can see the Agent ID guide",v=="seen",v); g2.keyboard.press("Escape"); g2.wait_for_timeout(200)
+    g2.locator(".btn-wallet").first.tap(); g2.wait_for_timeout(400); v=g2.evaluate(SEEN,".btn-wallet + div"); ok("animations off: a guest can see the steps under the Agentic Wallet button",v=="seen",v)
+    ok("animations off: no page error",not merr,merr[:2]); cm.close()
     # restricted account, limits, not-verified receiver
     OMAR="0xde300000000000000000000000000000000009c5"
     pg.goto(U+"u-"+OMAR); pg.wait_for_timeout(700); body=pg.inner_text("main")

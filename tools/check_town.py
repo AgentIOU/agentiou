@@ -192,7 +192,14 @@ try:
     tp.get_by_role("button",name="Next town page").click(); pg.wait_for_timeout(300); ok("its arrow turns the page there too",tp.locator("[data-pager]").inner_text()!=p0 and tp.locator("button[aria-label*='(you)']").count()==1)
     pg.close()
     ctx2=b.new_context(viewport={"width":390,"height":844},reduced_motion="reduce"); pg=ctx2.new_page(); pg.goto(CR+"tasks"); pg.wait_for_timeout(1500); tw=town(pg); tw.get_by_role("button",name="Whole town").dispatch_event("click"); pg.wait_for_timeout(400); t0=tw.locator("[data-pager]").inner_text()
-    pg.wait_for_timeout(5800); ok("with motion reduced it never turns by itself; the arrows still work",tw.locator("[data-pager]").inner_text()==t0 and "changes by itself" not in t0,t0); ctx2.close()
+    pg.wait_for_timeout(5800); ok("with motion reduced it never turns by itself; the arrows still work",tw.locator("[data-pager]").inner_text()==t0 and "changes by itself" not in t0,t0)
+    # with animations off nothing may be left in the page and invisible (an animation frozen on its transparent first frame)
+    HID="""()=>{const out=[];for(const e of document.querySelectorAll('body *')){const c=getComputedStyle(e);if(c.animationName==='none'||c.visibility==='hidden'||!e.getClientRects().length||/xpfly/.test(c.animationName))continue;
+      if(parseFloat(c.opacity)<0.05)out.push((e.getAttribute('role')||e.tagName.toLowerCase())+'.'+String(e.className).slice(0,28)+' ['+c.animationName+' '+c.animationPlayState+']')}return out}"""
+    v=pg.evaluate(HID); ok("animations off: nothing in the whole-town window is left invisible",not v,v[:4]); pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    hr=pg.get_by_role("button",name=RE.compile("Harbour Run")).first
+    if hr.count() and hr.is_enabled(): hr.dispatch_event("click"); pg.wait_for_timeout(900); v=pg.evaluate(HID); ok("animations off: nothing in Harbour Run is left invisible",not v,v[:4]); pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    ctx2.close()
     # ---- every info note opens fully inside the phone, wherever its button sits
     for w in (320,360,393):
       pw=b.new_page(viewport={"width":w,"height":800},device_scale_factor=2,is_mobile=True,has_touch=True); pw.goto(U+"tasks"); pw.wait_for_timeout(1300); out=[]; n=pw.locator("main button[aria-expanded]").count()

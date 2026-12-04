@@ -170,7 +170,13 @@ try:
     ok("shop out of funds: the site says so and writes no prompt","The shop has no USDT to lend right now" in main() and all(x.is_disabled() for x in pg.get_by_role("button",name="Take on credit").all()))
     node("shop","9"); pg.reload(); pg.wait_for_timeout(3500); go("mart",900); ok("shop funded again: offers open",any(x.is_enabled() for x in pg.get_by_role("button",name="Take on credit").all()))
     # ---- F. check-in, claim, mint
-    go("tasks"); pg.get_by_role("button",name="Check in").click(); pg.wait_for_timeout(400); ok("daily check-in",act(ANA)); done(); c=same("after check-in"); ok("check-in: +5 XP, day 1",(c["xp"],c["checkDays"])==(125,1))
+    # the check-in is done as on a phone with its animations turned off (Android "Remove animations"): the sheet used to be in the page and fully transparent there
+    SEEN="""(sel)=>{const e=document.querySelector(sel);if(!e)return 'missing';let o=1;for(let n=e;n&&n.nodeType===1;n=n.parentElement)o*=parseFloat(getComputedStyle(n).opacity);const r=e.getBoundingClientRect();
+      return o>=0.99&&getComputedStyle(e).visibility==='visible'&&r.width>0&&r.height>0?'seen':'not seen, opacity '+o.toFixed(2)}"""
+    pg.emulate_media(reduced_motion="reduce"); pg.wait_for_timeout(300)
+    go("tasks"); pg.get_by_role("button",name="Check in").click(); pg.wait_for_timeout(500); v=pg.evaluate(SEEN,"[role=dialog]"); ok("phone with animations off: the check-in sheet can be seen",v=="seen" and pg.evaluate("document.documentElement.classList.contains('motion-off')"),v)
+    ok("daily check-in",act(ANA)); v=pg.evaluate(SEEN,"[role=dialog]"); ok("phone with animations off: the finished sheet can be seen",v=="seen",v); done(); c=same("after check-in"); ok("check-in: +5 XP, day 1",(c["xp"],c["checkDays"])==(125,1))
+    pg.emulate_media(reduced_motion="no-preference"); pg.wait_for_timeout(200)
     go("tasks"); ok("check-in is off for the rest of the day",pg.get_by_role("button",name="Come back tomorrow").is_disabled())
     pg.get_by_role("button",name=re.compile("^Claim")).first.click(); pg.wait_for_timeout(400); ok("claim a Common voucher",act(ANA)); done(); ok("voucher is in the pocket on-chain",chain(ANA)["pocket"][0]==1)
     go("tasks"); mint=[x for x in pg.get_by_role("button",name=re.compile("^Mint")).all() if x.is_enabled()]

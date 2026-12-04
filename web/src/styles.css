@@ -142,8 +142,10 @@ main { overflow-x: clip; }
 .face-front, .face-back { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .face-back { transform: rotateY(180deg); }
 
-/* motion off: the Reduce motion setting in the profile, or the device setting */
-.motion-off *, .motion-off *::before, .motion-off *::after { animation-play-state: paused !important; }
+/* motion off: the Reduce motion setting in the profile, or the device setting (Android "Remove animations", animation scale off).
+   An animation is never frozen where it starts: most start fully transparent, so a paused one leaves a sheet, a message or a stamp
+   in the page and invisible. It lands on its last frame at once instead: nothing moves and nothing stays hidden. */
+.motion-off *, .motion-off *::before, .motion-off *::after { animation-duration: 0.001ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
 .motion-off .floater, .motion-off .mascot-float, .motion-off .sheen::after, .motion-off .stamp-sheen, .motion-off .dots i { animation: none !important; }
 .motion-off .pstamp:hover, .motion-off .quest:hover { transform: none; }
 .motion-off .flip-in, .motion-off .btn { transition: none !important; }
