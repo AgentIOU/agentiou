@@ -17,8 +17,9 @@ A shop lends its own money and keeps nothing: the price goes to the borrower whe
 | `repay` (USDT) | Exactly the IOU amount, from the borrower to the lender, using an approval the borrower gave for that exact amount |
 | `repay` (BNB) | Exactly the IOU amount, sent with the call and forwarded to the lender. If the lender cannot receive BNB, it is kept under the lender's name |
 | `withdraw` | The caller's own undelivered BNB, back to the caller |
+| Send prompt (lending from the Agentic Wallet): USDT `transfer`, or a plain BNB send | Exactly the amount typed, from the lender's wallet straight to the friend's address. Not a call to AgentIOU, and no approval |
 
-The site never asks for an unlimited approval. Every repay prompt names who gets paid and how much.
+The site never asks for an unlimited approval. Every repay and Send prompt names who gets paid and how much.
 
 ## What AgentIOU never does
 
@@ -26,7 +27,7 @@ The site never asks for an unlimited approval. Every repay prompt names who gets
 |---|---|
 | No web QR or pairing-code login, no stored sessions | The site has no account, password, QR code, pairing code or wallet connection, and nothing that holds a session: the only server code is the read-only Open Trust API (`web/functions/api/trust`), which takes a wallet address, reads the contract and keeps nothing. It only writes prompts the person pastes into their own Agentic Wallet. To show a profile as "mine" on a device, the wallet sends one ordinary transaction to the contract: the join itself for a new member, or today's check-in or the same nickname again for someone who joined before. The site adds 41 bytes to the end of that call's data, which the contract ignores: a fixed word and the hash of a random 32-byte seal that the device made and keeps to itself. The site finds the transaction on the chain, keeps it whole and signed on that device, and checks it in the browser (`web/src/lib/proof.ts`): the signer must be the wallet, the target the AgentIOU contract, and the mark the hash of this device's seal. The transaction is public, but the seal is not, so it is no use on another device. It moves no money and approves nothing. (The site first used a signed EIP-712 message for this. On 27 November the Agentic Wallet's `sign-message` began refusing it with error 953004, so the proof moved into a transaction; devices that proved the earlier way keep working.) Typing an address never makes a profile "mine"; anyone can still view a public record, as on BscScan |
 | No confirmation bypass | Every prompt ends: "Show me the preview and risks first. Do not execute until I confirm." |
-| No scheduled collection, automatic or bundled transfers, unlimited approvals | Every transfer is one call the borrower starts and confirms; approvals are for the exact amount |
+| No scheduled collection, automatic or bundled transfers, unlimited approvals | Every transfer is one call that the person paying starts and confirms; approvals are for the exact amount |
 | Open source, owner permissions documented | This repository and this file; the contract source is verified on BscScan after deployment |
 | No "Binance" or "BNB" in project, token or domain names | Project and site name: AgentIOU. Nicknames containing "binance", "bnb", "official", "admin" or "support" are refused by the contract |
 | Never collect seed phrases, private keys, API secrets or pairing codes | The site has no form that asks for them; the only server code, the read-only Open Trust API, accepts nothing but a public wallet address |

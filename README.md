@@ -41,7 +41,9 @@ Built for the Binance Wallet × BNB Chain **Agent ID Hackathon** (Nov 18 to Dec 
 | **4. Build a record** | On-time repays raise the Trust Score and the level (limits: L1 $1, L2 $5, L3 $10). One IOU past due lowers the level and the score; two past due, or one more than 7 days late, makes the wallet Restricted until it repays. |
 | **5. Check anyone** | Before lending, anyone can look up a wallet's record on the site, through the Open Trust API, or straight from the contract. |
 
-The site never connects to a wallet. For every action it writes a plain-text prompt with the exact contract call; the person pastes it into their own Binance Agentic Wallet (Binance AI Pro), which shows a preview and waits for their confirmation.
+The site never connects to a wallet. For every action it writes a plain-text prompt with the exact call or transfer; the person pastes it into their own Binance Agentic Wallet (Binance AI Pro), which shows a preview and waits for their confirmation.
+
+**Lending to a friend.** "Send an IOU" offers two ways. *From my Agentic Wallet:* the lender sends USDT or BNB straight to the friend (the site writes that prompt too), then the site finds the transfer on-chain and writes its place into the IOU's note. The friend's device reads that transaction again and shows "Checked" only when it is the lender's own transfer to them, for the same token and amount, made within 24 hours and not used on another IOU. *Paid another way* (cash, bank, a shared bill or another method): no transfer is attached, and the friend ticks "I really owe this" before accepting.
 
 ## Promise Town, Harbour Run and Build your town
 
@@ -78,6 +80,7 @@ A Restricted account can still look at Promise Town, but cannot play Harbour Run
 | Open Trust API | [`web/functions/api/trust/[address].ts`](web/functions/api/trust/%5Baddress%5D.ts) |
 | Proof of wallet ownership (one of the wallet's own transactions, carrying this device's mark; checked in the browser) | [`web/src/lib/proof.ts`](web/src/lib/proof.ts) |
 | The prompts the site writes for the agent | [`web/src/lib/prompt.ts`](web/src/lib/prompt.ts) |
+| Transfer check for an IOU lent from an Agentic Wallet (the mark in the note, and the rules a transfer must meet) | [`web/src/lib/transfer.ts`](web/src/lib/transfer.ts) |
 | Everything the site reads from the chain | [`web/src/lib/chain.ts`](web/src/lib/chain.ts) |
 | Promise Town, its pages, the zoomable town page and Harbour Run | [`web/src/pages/Town.tsx`](web/src/pages/Town.tsx) |
 | Build your town, and the rule that turns claimed vouchers into parts (`townOf`) | [`web/src/pages/MyTown.tsx`](web/src/pages/MyTown.tsx), [`web/src/lib/data.ts`](web/src/lib/data.ts) |
@@ -89,7 +92,7 @@ A Restricted account can still look at Promise Town, but cannot play Harbour Run
 | No QR or pairing-code login on a website | The site has no login at all. A visitor only pastes a public address. |
 | No login sessions stored on a server | No server stores anything: the only server code, the Open Trust API, reads the contract and keeps nothing. The browser keeps only the visitor's public address, the proof that it is theirs (one of their own transactions, as it stands on the chain) with a random seal for the device, sound and motion settings and the best Harbour Run score. |
 | No prompt that skips the user's confirmation | Every prompt asks the agent for a preview first; nothing is sent until the user confirms in Binance AI Pro. |
-| No unauthorized transfers or unlimited approvals | Repaying USDT asks for an approval of the exact amount only. Money only moves when the user confirms. |
+| No unauthorized transfers or unlimited approvals | Repaying USDT asks for an approval of the exact amount only. Lending from the wallet is one plain transfer of the typed amount to the one address the user entered. Money only moves when the user confirms. |
 | Owner permissions documented | There are none: no owner, no upgrade, no pause, no fee, and no way for anyone to take another person's funds. |
 | Never collect seed phrases, keys, API secrets or pairing codes | The site has no field that asks for them. |
 | Agent ID not used to look up wallets by name | Lookups are by wallet address only. |
@@ -132,7 +135,7 @@ docs/        Security notes, deployment steps and the Open Trust API guide
 | `check.py` | Full check of the built demo site: every page, every flow, the rules, layout, accessibility |
 | `check_town.py` | Promise Town, its pages and zoom, Harbour Run, Build your town, the looks and the four small IOU Cards; that every card and info note stays inside 320, 360 and 393px phones; and the desktop layout (sticker boxes side by side, shelves three across) without the phone dock |
 | `check_devices.py` | More screen widths, Android emulation, keyboard-only use, speed |
-| `check_live.py` | The live site and the Open Trust API against a local chain that stands in for BNB Smart Chain, sending each prompt's exact call; and that a member's own record is read first, so the profile shows before the other members are read |
+| `check_live.py` | The live site and the Open Trust API against a local chain that stands in for BNB Smart Chain, sending each prompt's exact call; and that a member's own record is read first, so the profile shows before the other members are read; and that a transfer marked on an IOU is checked on both devices, including forged and reused marks |
 | `check_numbers.py` | Balance, Trust Score, level and XP move by exactly the contract's amounts |
 | `check_abi.mjs` | Every call the site writes into a prompt exists in the compiled contract |
 | `check_units.mjs` | Every amount a person can type reaches the chain exactly |
