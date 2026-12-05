@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode, useLayoutEffect } from 'react'
-import { AlertTriangle, Check, CheckCircle2, Clock, Copy, Info, ShieldAlert, X, CircleDot } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { AlertTriangle, Banknote, Check, CheckCircle2, ChevronDown, Clock, Copy, Info, Send, ShieldAlert, Wallet, X, CircleDot } from 'lucide-react'
+import { KINDS, type Kind } from '../lib/kind'
 import { DEMO, LEVELS, ME, amt, dateShort, dateUtc, dueText, short, usd, viewOf, type Iou, type View } from '../lib/data'
 import { useStore, type TrayReq } from '../lib/store'
 import { play } from '../lib/sound'
@@ -43,6 +45,46 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
       <button type="button" aria-label={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="w-6 h-6 rounded-full border border-rule inline-flex items-center justify-center text-muted hover:text-chalk cursor-pointer"><Info size={13} aria-hidden /></button>
       {open && <span ref={tip} id={id} role="note" className="absolute z-30 left-1/2 top-8 w-[236px] sm:w-[260px] max-w-[80vw] panel p-3 text-[13px] sm:text-[14px] leading-snug text-chalk font-normal block text-left" style={{ borderRadius: 12, animation: 'fadein 220ms', transform: `translateX(calc(-50% + ${dx}px))` }}>{children}</span>}
     </span>
+  )
+}
+/* Sending an IOU starts with one question: how did the money get to them? */
+const KIND_ICON = { wallet: Wallet, other: Banknote }
+const KIND_TINT: Record<Kind, [string, string]> = { wallet: ['#FFB23F24', '#FFB23F'], other: ['#8C96FF24', '#AEB5FF'] }
+export const KindIcon = ({ kind, size = 44 }: { kind: Kind; size?: number }) => { const I = KIND_ICON[kind]; return <span className="rounded-full inline-flex items-center justify-center shrink-0" style={{ width: size, height: size, background: KIND_TINT[kind][0], color: KIND_TINT[kind][1] }}><I size={Math.round(size * 0.46)} aria-hidden /></span> }
+/** The two choices, each with a note behind its (i). The note opens under its own row, so it never covers the other choice. */
+export function KindRows({ onPick, disabled }: { onPick: (k: Kind) => void; disabled?: boolean }) {
+  const [tip, setTip] = useState<Kind | null>(null); const id = useId()
+  return (
+    <div className="grid gap-3" data-kinds>{(['wallet', 'other'] as const).map((k) => <div key={k} className={`relative rounded-2xl border border-rule p-4 ${disabled ? 'opacity-50' : ''}`} style={{ background: '#0E1024' }}>
+      <div className="flex items-center gap-3.5"><KindIcon kind={k} />
+        <div className="flex-1 min-w-0"><button type="button" disabled={disabled} onClick={() => onPick(k)} className="font-extrabold text-[18px] text-left cursor-pointer disabled:cursor-not-allowed after:absolute after:inset-0 after:rounded-2xl">{KINDS[k].name}</button><p className="text-muted text-[14px] leading-snug mt-0.5">{KINDS[k].line}</p></div>
+        <button type="button" aria-label={`What "${KINDS[k].name}" means`} aria-expanded={tip === k} aria-controls={`${id}-${k}`} onClick={() => setTip(tip === k ? null : k)} className={`relative z-10 w-9 h-9 rounded-full border inline-flex items-center justify-center cursor-pointer shrink-0 ${tip === k ? 'border-chalk text-chalk' : 'border-rule text-muted hover:text-chalk'}`}><Info size={16} aria-hidden /></button></div>
+      {tip === k && <p id={`${id}-${k}`} role="note" className="relative z-10 mt-3 text-[14px] leading-snug text-chalk rounded-xl px-3.5 py-3" style={{ background: '#8C96FF14', boxShadow: 'inset 0 0 0 1px #8C96FF44', animation: 'fadein 200ms' }}>{KINDS[k].tip}</p>}
+    </div>)}</div>
+  )
+}
+/** "Send an IOU": the button opens a sheet from the bottom with the two choices. */
+export function SendChoice({ label, onPick, disabled, title, small }: { label: string; onPick: (k: Kind) => void; disabled?: boolean; title?: string; small?: boolean }) {
+  const [open, setOpen] = useState(false); const id = useId(); const btn = useRef<HTMLButtonElement>(null); const box = useRef<HTMLDivElement>(null)
+  const close = () => { setOpen(false); btn.current?.focus() }
+  useEffect(() => {
+    if (!open) return
+    box.current?.focus()
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); btn.current?.focus() } }
+    document.addEventListener('keydown', k); const o = document.body.style.overflow; document.body.style.overflow = 'hidden'
+    return () => { document.removeEventListener('keydown', k); document.body.style.overflow = o }
+  }, [open])
+  return (
+    <>
+      <button ref={btn} type="button" className={small ? 'btn btn-secondary btn-sm' : 'btn btn-primary'} aria-haspopup="dialog" aria-expanded={open} disabled={disabled} title={title} onClick={() => setOpen(true)}>{!small && <Send size={16} aria-hidden />}{label}{!small && <ChevronDown size={17} aria-hidden style={{ transform: open ? 'rotate(180deg)' : undefined }} />}</button>
+      {open && createPortal(
+        <div className="fixed inset-0 z-[60] flex items-end md:items-center justify-center md:p-6" style={{ background: '#05061299', animation: 'fadein 200ms' }} onPointerDown={(e) => e.target === e.currentTarget && close()}>
+          <div ref={box} id={id} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} data-send-sheet className="frost w-full max-w-[520px] rounded-t-[22px] md:rounded-[22px] p-5 pb-8 max-h-[92dvh] overflow-y-auto outline-none" style={{ animation: 'trayup 320ms var(--ease-out)', background: '#171A35FA' }}>
+            <div className="flex items-start justify-between gap-4"><h2 className="text-[20px]">{label}</h2><button type="button" aria-label="Close" onClick={close} className="w-11 h-11 -mr-2 -mt-2 inline-flex items-center justify-center rounded-full cursor-pointer text-muted hover:text-chalk"><X size={20} /></button></div>
+            <div className="mt-3"><KindRows onPick={(k) => { setOpen(false); onPick(k) }} /></div>
+          </div>
+        </div>, document.body)}
+    </>
   )
 }
 export function Toasts() {
@@ -138,6 +180,7 @@ export function IouLine({ x, action }: { x: Iou; action?: ReactNode }) {
   const v = viewOf(x), mine = x.debtor === ME, other = mine ? x.creditor : x.debtor, o = user(other)
   const when = (t: number) => new Date(t).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
   const rows: [string, ReactNode][] = [['IOU number', `No. ${x.id}`], [mine ? 'You owe' : 'Owes you', <span className="inline-flex flex-wrap items-center gap-x-3">{name(other)} <AddressChip address={other} /></span>], ['Amount', <><Money>{amt(x)}</Money>{x.asset === 'BNB' && <span className="text-muted"> ≈ {usd(x.usd)} when it was made</span>}</>], ['For', plain(x.memo) || 'No note'], ['Made on', when(x.createdAt)], ['Due', <>{when(x.dueAt)} <span className="text-muted">({dateUtc(x.dueAt)})</span></>], ['Status', x.status === 'Active' ? `${v}, ${dueText(x.dueAt).toLowerCase()}` : v]]
+  if (!x.offerId) rows.push(['Paid', x.tx ? 'From an Agentic Wallet. The transfer is marked on this IOU.' : 'Another way'])
   if (x.repaidAt) rows.push(['Repaid on', when(x.repaidAt)])
   return (
     <li style={{ ['--bar' as string]: BAR[v] }} className="border-b border-rule border-l-[3px] border-l-[var(--bar)]">

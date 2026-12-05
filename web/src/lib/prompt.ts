@@ -16,7 +16,7 @@ export const ABI = parseAbi([
   'function setNickname(string nickname)',
   'function withdraw()',
 ])
-const ERC20 = parseAbi(['function approve(address spender, uint256 amount) returns (bool)'])
+const ERC20 = parseAbi(['function approve(address spender, uint256 amount) returns (bool)', 'function transfer(address to, uint256 amount) returns (bool)'])
 const SPENDER = (CONTRACT ?? '0x0000000000000000000000000000000000000000') as `0x${string}`
 const target = CONTRACT ?? '0x… (the AgentIOU address appears here after the contract is deployed)'
 // 9 decimals, not 18: a typed 0.03 is stored by the browser as 0.02999…, and 18 digits would send that tail on-chain
@@ -38,9 +38,17 @@ export const prompts = {
   join: (nick: string) => mine('join(string)', `nickname = "${nick}"`, encodeFunctionData({ abi: ABI, functionName: 'join', args: [nick] })),
   takeOffer: (id: number, price?: number, shop?: string, days?: number) => mine('takeOffer(uint256)', `offerId = ${id}`, encodeFunctionData({ abi: ABI, functionName: 'takeOffer', args: [BigInt(id)] }), '0',
     price ? `This lends me ${price} USDT from the shop${shop ? ` (${shop})` : ''} and records that I owe it back within ${days === 1 ? '1 day' : `${days} days`}. Nothing leaves my wallet.\n` : ''),
-  createIOU: (debtor: string, asset: Asset, amount: number, days: number, memo: string) =>
+  /** `raw`: the exact amount in wei, when the IOU is for a transfer that was already made (the two must be equal to the last digit). */
+  createIOU: (debtor: string, asset: Asset, amount: number, days: number, memo: string, raw?: string) =>
     mine('createIOU(address,uint8,uint256,uint16,string)', `debtor = ${debtor}, asset = ${asset}, amount = ${amount} ${asset}, dueDays = ${days}, memo = "${memo}"`,
-      encodeFunctionData({ abi: ABI, functionName: 'createIOU', args: [debtor as `0x${string}`, assetId(asset), wei(amount), days, memo] })),
+      encodeFunctionData({ abi: ABI, functionName: 'createIOU', args: [debtor as `0x${string}`, assetId(asset), raw ? BigInt(raw) : wei(amount), days, memo] }), '0', 'This only records a debt. It moves no money and approves nothing.\n'),
+  // Lending from my Agentic Wallet: a plain transfer straight to my friend's wallet. It does not go through the AgentIOU contract.
+  sendUsdt: (to: string, name: string, amount: number) => text(USDT, 'USDT, BSC-USD', 'transfer(address,uint256)', `to = ${to} (${name}), amount = ${amount} USDT`, '0',
+    encodeFunctionData({ abi: ERC20, functionName: 'transfer', args: [to as `0x${string}`, wei(amount)] }), `This sends exactly ${amount} USDT from my wallet to ${to} (${name}). Nothing else is sent and nothing is approved.\n`),
+  sendBnb: (to: string, name: string, amount: number) => `Use my Binance Agentic Wallet on BNB Smart Chain.
+Send exactly ${formatEther(wei(amount))} BNB to ${to} (${name}).
+This is a plain transfer: no contract call and no data. Value: ${formatEther(wei(amount))} BNB.
+Show me the preview and risks first. Do not execute until I confirm.`,
   accept: (id: number) => mine('acceptIOU(uint256)', `id = ${id}`, encodeFunctionData({ abi: ABI, functionName: 'acceptIOU', args: [BigInt(id)] })),
   decline: (id: number) => mine('declineIOU(uint256)', `id = ${id}`, encodeFunctionData({ abi: ABI, functionName: 'declineIOU', args: [BigInt(id)] })),
   cancel: (id: number) => mine('cancelIOU(uint256)', `id = ${id}`, encodeFunctionData({ abi: ABI, functionName: 'cancelIOU', args: [BigInt(id)] })),

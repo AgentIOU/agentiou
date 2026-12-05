@@ -1,6 +1,7 @@
 import { createPublicClient, defineChain, fallback, formatEther, getAddress, http, parseAbi, type Abi } from 'viem'
 import abiJson from '../data/abi.json'
-import { AGENT_ID, BADGES, BNB_FEED, CONTRACT, DAY, MART, ME, HAS_ME, RPCS, USDT, type Iou, type Offer, type Status, type User } from './data'
+import { AGENT_ID, BADGES, BNB_FEED, CONTRACT, DAY, MART, ME, HAS_ME, RPCS, USDT, type Asset, type Iou, type Offer, type Status, type User } from './data'
+import { splitMemo, type Sent, type TxMark } from './transfer'
 
 /* Live mode: everything the site shows is read from the AgentIOU contract. The site only reads; it never signs or sends anything. */
 const ABI = abiJson as Abi
@@ -19,8 +20,8 @@ export interface Snapshot { users: User[]; ious: Iou[]; offers: Offer[]; chain: 
 
 const STATUS: Status[] = ['Pending', 'Active', 'Repaid', 'Declined', 'Cancelled']
 const num = (v: bigint) => Number(formatEther(v))
-const iou = (id: bigint, x: RawIou): Iou => ({ id: Number(id), creditor: getAddress(x.creditor), debtor: getAddress(x.debtor), asset: x.asset === 0 ? 'BNB' : 'USDT', amount: num(x.amount), raw: x.amount.toString(), usd: x.usdCents / 100,
-  createdAt: x.createdAt * 1000, dueAt: x.dueAt * 1000, repaidAt: x.repaidAt ? x.repaidAt * 1000 : undefined, status: STATUS[x.status], memo: x.memo, offerId: x.offerId || undefined })
+const iou = (id: bigint, x: RawIou): Iou => { const { note, tx } = x.offerId ? { note: x.memo, tx: undefined } : splitMemo(x.memo); return { id: Number(id), creditor: getAddress(x.creditor), debtor: getAddress(x.debtor), asset: x.asset === 0 ? 'BNB' : 'USDT', amount: num(x.amount), raw: x.amount.toString(), usd: x.usdCents / 100,
+  createdAt: x.createdAt * 1000, dueAt: x.dueAt * 1000, repaidAt: x.repaidAt ? x.repaidAt * 1000 : undefined, status: STATUS[x.status], memo: note, offerId: x.offerId || undefined, tx } }
 
 type GotUser = [RawUser, number, number, number, boolean, boolean]
 type Mint = [number, bigint, number]
@@ -101,6 +102,70 @@ export async function findMarked(wallet: string, mark: string, nonce: number, bl
     if (tx && tx.input.toLowerCase().endsWith(mark)) return tx
   }
   return null
+}
+// ---- transfers: one plain send of USDT or BNB between two wallets, read from the chain
+type Tx = Awaited<ReturnType<typeof client.getTransaction>>
+/** What reading a transaction gave: a plain transfer that went through; nothing on the chain (yet); something that is not a plain transfer; or one that failed. */
+export type Read = { is: 'sent'; sent: Sent } | { is: 'none' | 'other' | 'failed' }
+const gone = (e: unknown) => /NotFound/.test((e as Error)?.name ?? '')   // the chain answered, and has no such transaction or block
+/** What a transaction moved, if it is a plain send from a wallet: USDT's own transfer(), or BNB with no data.
+ *  Anything else is not counted: a call to this contract (a repay moves money to the lender too), a swap, a contract of any other kind. */
+function moved(tx: Tx): { to: string; asset: Asset; raw: bigint } | null {
+  if (!tx.to) return null
+  const input = tx.input.toLowerCase()
+  if (tx.to.toLowerCase() === USDT.toLowerCase()) return input.startsWith('0xa9059cbb') && input.length >= 138 && tx.value === 0n ? { to: getAddress(`0x${input.slice(34, 74)}`), asset: 'USDT', raw: BigInt(`0x${input.slice(74, 138)}`) } : null
+  return input === '0x' && tx.value > 0n ? { to: getAddress(tx.to), asset: 'BNB', raw: tx.value } : null
+}
+async function readTx(tx: Tx | null): Promise<Read> {
+  if (!tx || tx.blockNumber == null || tx.transactionIndex == null) return { is: 'none' }
+  const m = moved(tx)
+  if (!m) return { is: 'other' }
+  const [rc, bl] = await Promise.all([client.getTransactionReceipt({ hash: tx.hash }), client.getBlock({ blockNumber: tx.blockNumber })])
+  if (rc.status !== 'success') return { is: 'failed' }
+  return { is: 'sent', sent: { hash: tx.hash, block: Number(tx.blockNumber), index: tx.transactionIndex, from: getAddress(tx.from), to: m.to, asset: m.asset, raw: m.raw.toString(), amount: num(m.raw), time: Number(bl.timestamp) * 1000 } }
+}
+/** The transfer a transaction ID names. Throws only when the chain cannot be reached. */
+export const sentByHash = (hash: `0x${string}`): Promise<Read> => client.getTransaction({ hash }).catch((e) => { if (gone(e)) return null; throw e }).then(readTx)
+/** The transfer an IOU's mark points at: the transaction at that place in that block. Throws only when the chain cannot be reached. */
+export const sentAt = (mark: TxMark): Promise<Read> => client.getTransaction({ blockNumber: BigInt(mark.block), index: mark.index }).catch((e) => { if (gone(e)) return null; throw e }).then(readTx)
+/** The chain's own clock: the time of its newest block, in ms. A transfer's age is measured against this, never against the device's clock. */
+export const chainNow = async () => Number((await client.getBlock()).timestamp) * 1000
+/** Where a wallet stands now: how many transactions it has sent, and the newest block. A later look starts from here. */
+export async function standOf(wallet: string) { const [nonce, block] = await Promise.all([client.getTransactionCount({ address: getAddress(wallet) }), client.getBlockNumber()]); return { nonce, block: Number(block) } }
+/** The block that holds the wallet's transaction number n, looked for between two blocks (the count is n or less at `lo` and more at `hi`). */
+async function txNumbered(w: `0x${string}`, n: number, lo: bigint, hi: bigint) {
+  while (lo + 1n < hi) { const mid = (lo + hi) / 2n; if ((await past.getTransactionCount({ address: w, blockNumber: mid })) > n) hi = mid; else lo = mid }
+  const b = await past.getBlock({ blockNumber: hi, includeTransactions: true })
+  return (b.transactions.find((t) => t.from.toLowerCase() === w.toLowerCase() && t.nonce === n) ?? null) as Tx | null
+}
+/** After a Send prompt: the wallet's own plain transfer among its next few transactions since (nonce, block), the first one the caller accepts.
+ *  Null while there is none. One cheap question while nothing has happened, the same way findMarked works. */
+export async function findSent(wallet: string, nonce: number, block: number, want: (s: Sent) => boolean): Promise<Sent | null> {
+  const w = getAddress(wallet), now = await client.getTransactionCount({ address: w })
+  if (now <= nonce) return null
+  const head = await past.getBlockNumber()
+  for (let n = nonce; n < Math.min(now, nonce + 5); n++) {
+    if ((await past.getTransactionCount({ address: w, blockNumber: head })) <= n) return null   // this node has not seen it yet: ask again shortly
+    const r = await readTx(await txNumbered(w, n, BigInt(Math.max(0, block - 1)), head))
+    if (r.is === 'sent' && want(r.sent)) return r.sent
+  }
+  return null
+}
+/** The wallet's latest plain transfers, newest first, as far back as this node still keeps the past (a few thousand blocks: minutes, not days).
+ *  Older ones are not found this way; the person pastes the transaction ID for those. */
+export async function recentSent(wallet: string, max = 5): Promise<Sent[]> {
+  const w = getAddress(wallet), now = await client.getTransactionCount({ address: w })
+  if (!now) return []
+  const head = await past.getBlockNumber()
+  let lo = 0n, base = -1
+  for (const back of [6000n, 2500n, 900n, 250n]) {
+    const b = head > back ? head - back : 0n
+    try { base = await past.getTransactionCount({ address: w, blockNumber: b }); lo = b; break } catch { /* this node no longer keeps that block's state: try a nearer one */ }
+  }
+  const out: Sent[] = []
+  if (base < 0 || (await past.getTransactionCount({ address: w, blockNumber: head })) < now) return out
+  for (let n = now - 1; n >= Math.max(base, now - max); n--) { const r = await readTx(await txNumbered(w, n, lo, head)); if (r.is === 'sent') out.push(r.sent) }
+  return out
 }
 /** A transaction by its hash, or null if the chain does not have it (yet). */
 export const txByHash = (hash: `0x${string}`) => client.getTransaction({ hash }).catch(() => null)

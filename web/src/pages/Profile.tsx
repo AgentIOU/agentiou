@@ -1,13 +1,14 @@
-import { useState } from 'react'
-import { BADGES, DEMO, saveMe, plain, DESIGNS, LEVELS, ME, SEASON, TIERS, dateShort, memberSince, dueText, usd, isAddr, levelOf, nickError, score, styleOf, viewOf, type User } from '../lib/data'
+import { useEffect, useState } from 'react'
+import { amt, BADGES, DEMO, saveMe, plain, DESIGNS, LEVELS, ME, SEASON, TIERS, dateShort, memberSince, dueText, usd, isAddr, levelOf, nickError, score, styleOf, viewOf, type Iou, type User } from '../lib/data'
 import { useStore } from '../lib/store'
 import { useFlows } from '../lib/flows'
 import { usePrefs } from '../lib/prefs'
 import { Link, go, href } from '../lib/router'
 import { Avatar, Badge, Founder, IouCard, Proof, StickerCard, Ticket } from '../components/art'
-import { AddressChip, DemoChip, Empty, InfoTip, IouLine, LevelChip, RestrictedTag, Risk, useCopy } from '../components/ui'
+import { AddressChip, DemoChip, Dots, Empty, InfoTip, IouLine, LevelChip, RestrictedTag, Risk, SendChoice, useCopy } from '../components/ui'
 import { Mascot } from '../components/fx'
-import { Check, Coins, Eye, Mail, Send, Share2, X } from 'lucide-react'
+import { AlertTriangle, Check, Coins, Eye, Mail, Share2, ShieldCheck, X } from 'lucide-react'
+import { fits } from '../lib/transfer'
 
 export function ProfileHead({ u, own }: { u: User; own?: boolean }) {
   const s = useStore(); const copy = useCopy(); const lv = levelOf(u), od = s.hasOverdue(u.address)
@@ -18,7 +19,7 @@ export function ProfileHead({ u, own }: { u: User; own?: boolean }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-2"><AddressChip address={u.address} /><LevelChip level={lv} now /><span className="text-muted">Trust Score <b className="led text-chalk text-[20px]">{score(u)}</b> of 100 <InfoTip label="How the Trust Score works">Starts at 50. On-time repay +5, late −10, default −25, each new person you deal with +2 (up to +10). Always between 0 and 100.</InfoTip></span></div>
         <p className="text-muted text-[14px] mt-2">Member No. {String(u.no).padStart(6, '0')}, since {u.joinedAt > 0 ? dateShort(u.joinedAt) : '—'}</p></div>
       <div className="flex flex-wrap gap-3">
-        {own ? (s.whyNotSend() ? <button type="button" className="btn btn-primary" disabled title={s.whyNotSend()}><Send size={16} aria-hidden />Send an IOU to a friend</button> : <Link to="new" className="btn btn-primary"><Send size={16} aria-hidden />Send an IOU to a friend</Link>) : u.address !== ME && <button type="button" className="btn btn-primary" disabled={s.restricted(u.address) || !!s.whyNotSend()} title={s.whyNotSend() || undefined} onClick={() => { s.setDraftTo(u.address); go('new') }}><Send size={16} aria-hidden />Send {u.nickname} an IOU</button>}
+        {own ? <SendChoice label="Send an IOU to a friend" disabled={!!s.whyNotSend()} title={s.whyNotSend() || undefined} onPick={(k) => { s.setDraftKind(k); go('new') }} /> : u.address !== ME && <SendChoice label={`Send ${u.nickname} an IOU`} disabled={s.restricted(u.address) || !!s.whyNotSend()} title={s.whyNotSend() || undefined} onPick={(k) => { s.setDraftTo(u.address); s.setDraftKind(k); go('new') }} />}
         <button type="button" className="btn btn-secondary" onClick={() => copy(new URL(href('u', u.address), location.href).href, 'Profile link copied')}><Share2 size={16} aria-hidden />{own ? 'Share my profile' : 'Share'}</button>
       </div>
     </div>
@@ -64,6 +65,47 @@ export function Pocket({ u, own }: { u: User; own?: boolean }) {
   )
 }
 
+/* One request in my Inbox. An IOU that carries a transfer mark is checked here, on my own device: the site reads that one transaction from the
+   chain and sees whether the lender's wallet really sent me this amount. Without a mark (paid another way, or made straight on the contract)
+   there is nothing to read, so I say myself that I owe it before Accept turns on. */
+/** IOUs whose transfer this visit has already read and found right. Kept in memory only: nothing is written to the device. */
+const checked = new Map<number, string>()
+const GREEN = { background: '#3FBF8A1f', boxShadow: 'inset 0 0 0 1px #3FBF8A88', color: '#BFF0DC' }, AMBER = { background: '#FFB23F14', boxShadow: 'inset 0 0 0 1px #FFB23F66', color: '#FFE3B5' }
+function InboxItem({ x }: { x: Iou }) {
+  const s = useStore(), f = useFlows()
+  const [state, setState] = useState<'ok' | 'checking' | 'bad' | 'down' | 'none'>(() => {
+    if (!x.tx) return 'none'
+    if (DEMO) return 'ok'
+    return checked.get(x.id) === `${x.tx.block}.${x.tx.index}` ? 'ok' : 'checking'
+  })
+  const [sure, setSure] = useState(false)
+  useEffect(() => {
+    if (state !== 'checking' || !x.tx) return
+    const mark = x.tx; let live = true, timer = 0
+    const look = async () => {
+      try {
+        const r = await (await import('../lib/chain')).sentAt(mark)
+        if (!live) return
+        const good = r.is === 'sent' && !fits(r.sent, { id: x.id, creditor: x.creditor, debtor: x.debtor, asset: x.asset, raw: x.raw ?? '', at: x.createdAt }, s.ious).why
+        if (good) checked.set(x.id, `${mark.block}.${mark.index}`)
+        setState(good ? 'ok' : 'bad')
+      } catch { if (live) { setState('down'); timer = window.setTimeout(look, 6000) } }   // the chain did not answer: say so, and keep asking
+    }
+    void look()
+    return () => { live = false; clearTimeout(timer) }
+  }, [x.id])   // eslint-disable-line react-hooks/exhaustive-deps
+  const late = Date.now() >= x.dueAt, cant = late ? 'This request has passed its due date and can only be declined.' : s.whyNotBorrow(x.usd)
+  return (
+    <li className="panel p-4" style={{ borderRadius: '4px 16px 16px 16px' }} data-iou={x.id} data-check={state}>
+      <p><b>{s.name(x.creditor)}</b> says you owe <b className="money">{x.amount} {x.asset}</b></p><p className="text-muted text-[15px] mt-1">For: {plain(x.memo) || 'no note'}. Due {dateShort(x.dueAt)}.</p>
+      {state === 'ok' ? <p className="mt-3 flex gap-2 rounded-xl px-3 py-2.5 text-[14px]" style={GREEN}><ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden /><span>Checked: {amt(x)} from {s.name(x.creditor)} reached your Agentic Wallet.</span></p>
+        : state === 'checking' ? <div className="mt-3 text-[14px] text-muted"><Dots label="Checking the transfer" /></div>
+        : <><p className="mt-3 flex gap-2 rounded-xl px-3 py-2.5 text-[14px]" style={AMBER}><AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden /><span>{state === 'none' ? 'Paid another way. Make sure you got the money before you accept.' : state === 'bad' ? 'No transfer found for this IOU. Accept only if you really owe it.' : "Can't check the transfer right now. Look in your Agentic Wallet before you accept."}</span></p>
+          <label className="mt-3 flex items-center gap-2.5 text-[15px] cursor-pointer w-fit"><input type="checkbox" className="w-5 h-5 cursor-pointer" style={{ accentColor: '#FFB23F' }} checked={sure} onChange={(e) => setSure(e.target.checked)} />I really owe this.</label></>}
+      <div className="flex gap-3 mt-4"><button type="button" className="btn btn-primary btn-sm" disabled={!!cant || (state !== 'ok' && !sure)} onClick={() => f.accept(x)}><Check size={15} aria-hidden />Accept</button><button type="button" className="btn btn-secondary btn-sm" onClick={() => f.decline(x)}><X size={15} aria-hidden />Decline</button></div>{cant && <p className="text-coral text-[14px] mt-2 font-semibold">{cant}</p>}
+    </li>
+  )
+}
 export function Me() {
   const s = useStore(), f = useFlows(), p = usePrefs(), me = s.me
   const mine = s.ious.filter((x) => x.debtor === ME || x.creditor === ME)
@@ -82,13 +124,11 @@ export function Me() {
       <div className="grid gap-8 lg:grid-cols-[minmax(0,470px)_1fr] items-start">
         <div><Card u={me} /><p className="text-muted text-[14px] mt-3">Press the card to turn it over. <Link to="u" param={ME} className="inline-flex items-center gap-1 underline underline-offset-4 text-chalk"><Eye size={14} aria-hidden />See how others see you</Link></p></div>
         <section aria-labelledby="t-inbox"><h2 id="t-inbox" className="text-[20px] flex items-center gap-2"><Mail size={19} aria-hidden />Inbox{inbox.length > 0 && <><i className="w-2 h-2 rounded-full bg-amber" aria-hidden /><span className="sr-only">{inbox.length} new</span></>}</h2>
-          {inbox.length === 0 ? <p className="text-muted mt-3" role={s.loaded ? undefined : 'status'}>{s.loaded ? 'No requests right now.' : s.chainDown ? "Can't reach BNB Smart Chain yet. The site keeps trying." : 'Loading…'}</p> : <ul className="grid gap-3 mt-3">{inbox.map((x) => <li key={x.id} className="panel p-4" style={{ borderRadius: '4px 16px 16px 16px' }}>
-            <p><b>{s.name(x.creditor)}</b> says you owe <b className="money">{x.amount} {x.asset}</b></p><p className="text-muted text-[15px] mt-1">For: {plain(x.memo) || 'no note'}. Due {dateShort(x.dueAt)}.</p>
-            <div className="flex gap-3 mt-4"><button type="button" className="btn btn-primary btn-sm" disabled={!!(Date.now() >= x.dueAt ? 'x' : s.whyNotBorrow(x.usd))} onClick={() => f.accept(x)}><Check size={15} aria-hidden />Accept</button><button type="button" className="btn btn-secondary btn-sm" onClick={() => f.decline(x)}><X size={15} aria-hidden />Decline</button></div>{(Date.now() >= x.dueAt || s.whyNotBorrow(x.usd)) && <p className="text-coral text-[14px] mt-2 font-semibold">{Date.now() >= x.dueAt ? 'This request has passed its due date and can only be declined.' : s.whyNotBorrow(x.usd)}</p>}</li>)}</ul>}
+          {inbox.length === 0 ? <p className="text-muted mt-3" role={s.loaded ? undefined : 'status'}>{s.loaded ? 'No requests right now.' : s.chainDown ? "Can't reach BNB Smart Chain yet. The site keeps trying." : 'Loading…'}</p> : <ul className="grid gap-3 mt-3">{inbox.map((x) => <InboxItem key={x.id} x={x} />)}</ul>}
           <Risk>Accept only what you really owe. An accepted IOU counts toward your limit.</Risk>
         </section>
       </div>
-      <section aria-labelledby="t-open"><div className="flex flex-wrap items-center justify-between gap-3"><h2 id="t-open" className="text-[20px]">Open IOUs</h2>{s.whyNotSend() ? <button type="button" className="btn btn-secondary btn-sm" disabled title={s.whyNotSend()}>New IOU</button> : <Link to="new" className="btn btn-secondary btn-sm">New IOU</Link>}</div>
+      <section aria-labelledby="t-open"><div className="flex flex-wrap items-center justify-between gap-3"><h2 id="t-open" className="text-[20px]">Open IOUs</h2><SendChoice small label="New IOU" disabled={!!s.whyNotSend()} title={s.whyNotSend() || undefined} onPick={(k) => { s.setDraftKind(k); go('new') }} /></div>
         <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">{[['You owe', `${owe.length} active`, usd(owe.reduce((n, x) => n + x.usd, 0)), owe.some((x) => viewOf(x) === 'Overdue') ? 'text-coral' : ''], ['Next due', owe.length ? dateShort(owe[0].dueAt) : 'Nothing due', owe.length ? dueText(owe[0].dueAt) : '', ''], ['Owed to you', `${owed.length} active`, usd(owed.reduce((n, x) => n + x.usd, 0)), ''], ['Waiting for accept', `${inbox.length} for you`, `${open.filter((x) => x.status === 'Pending').length} you sent`, '']].map(([k, a, b, cl]) => <div key={k} className="panel p-4"><dt className="text-muted text-[14px]">{k}</dt><dd className={`font-extrabold text-[20px] mt-1 ${cl}`}>{s.loaded ? a : '…'}</dd><dd className="text-muted text-[14px]">{s.loaded ? b : ''}</dd></div>)}</dl>
         {open.length === 0 ? (s.loaded ? <Empty text="Your IOU list is empty. Take your first promise at Promise Mart." cta="Open Promise Mart" to="mart" /> : <p className="text-muted mt-4" role="status">{s.chainDown ? "Can't reach BNB Smart Chain yet. The site keeps trying." : 'Loading your IOUs…'}</p>) : <ul className="ledger mt-4">{open.map((x) => <IouLine key={x.id} x={x} action={x.debtor === ME && x.status === 'Active' ? <button type="button" className="btn btn-primary btn-sm" onClick={() => f.repay(x)}><Coins size={15} aria-hidden />Repay</button> : x.status === 'Pending' ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => f.cancel(x)}>Cancel</button> : <span className="text-muted text-[14px]">They repay you</span>} />)}</ul>}
         <Risk />

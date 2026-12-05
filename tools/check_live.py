@@ -199,7 +199,8 @@ try:
     while time.time()-t0<20 and not fin: pg.wait_for_timeout(500); fin=pg.locator("[role=dialog]").get_by_role("button",name="Done").count()==1
     ok(f"sent late: the card keeps looking and finishes by itself (in {time.time()-t0:.0f}s)",r=="success" and fin); done()
     # ---- H. send an IOU to a friend, who accepts
-    go("new"); pg.fill("#to",BEN); pg.wait_for_timeout(400); ok("friend card shows the member read from the chain","ben" in main() and "Agent ID holder" in main())
+    go("new"); ok("New IOU asks first how the money got there",pg.locator("main [data-kinds]").count()==1 and pg.locator("#to").count()==0); pg.locator("main [data-kinds]").get_by_role("button",name="Paid another way",exact=True).click(); pg.wait_for_timeout(500)
+    pg.fill("#to",BEN); pg.wait_for_timeout(400); ok("friend card shows the member read from the chain","ben" in main() and "Agent ID holder" in main())
     pg.fill("#to",CAT); pg.wait_for_timeout(300); ok("an address that has not joined is refused","not IOU Verified yet" in main())
     pg.fill("#to",BEN); pg.fill("#am","0.5"); pg.fill("#me","Lunch"); pg.get_by_role("button",name="Write the prompt for my agent").click(); pg.wait_for_timeout(400)
     ok("send an IOU to ben",act(ANA)); done(); go("me"); ok("it waits for ben to accept","To ben" in main() and "Waiting for accept" in main())
@@ -213,6 +214,7 @@ try:
     node("warp",86400); pg.reload(); pg.wait_for_timeout(3500); go("mart",1200)   # the next day on the chain's own calendar
     tb=[x for x in pg.get_by_role("button",name="Take on credit").all() if x.is_enabled()]; ok("next day the offers are open again",len(tb)>=1); tb[-1].click(); pg.wait_for_timeout(400); ok("take the 0.05 USDT loan",act(ANA)); done()
     node("call",BEN,"createIOU",json.dumps([ANA,0,"80000000000000n",5,"Bus fare"])); pg.reload(); pg.wait_for_timeout(3500); go("me",900)   # IOU 5: a friend's BNB IOU, so BNB repay is covered too
+    it=pg.locator("[data-iou]").first; ok("Inbox: an IOU made straight on the contract carries no transfer mark, so it reads 'Paid another way' and Accept waits for a tick",it.get_attribute("data-check")=="none" and "Paid another way. Make sure you got the money before you accept." in it.inner_text() and it.get_by_role("button",name="Accept").is_disabled(),it.inner_text()); it.get_by_label("I really owe this.").check()
     pg.get_by_role("button",name="Accept").first.click(); pg.wait_for_timeout(400); ok("accept a friend's BNB IOU",act(ANA)); done()
     node("warp",6*86400); pg.reload(); pg.wait_for_timeout(3500); c=same("three IOUs past due"); ok("the contract says Restricted and the site shows it",c["restricted"] and "Restricted" in main()); api_same(ANA,"while Restricted"); t_api=time.time()
     go("mart"); ok("Restricted: nothing can be taken",all(x.is_disabled() for x in pg.get_by_role("button",name="Take on credit").all()))
@@ -333,6 +335,119 @@ try:
     c2=b.new_context(viewport={"width":390,"height":844}); p2=c2.new_page(); p2.goto(U+"home"); p2.wait_for_timeout(1500)
     p2.evaluate("([m,pr])=>{localStorage.setItem('agentiou.me',m);localStorage.setItem('agentiou.proof',pr);localStorage.setItem('agentiou.seal','0x'+'5a'.repeat(32))}",kept[:2]); p2.reload(); p2.wait_for_timeout(4000)
     ok("the address and its proof copied to another device do not open the profile there",p2.locator("header").get_by_role("link",name="Get IOU Verified").count()==1 and p2.locator("header").get_by_role("link",name=re.compile("^My profile:")).count()==0); c2.close()
+    # ---- L. lending from my Agentic Wallet: the transfer is found on the chain, marked on the IOU, and checked again on the friend's own device
+    def until(cond,sec=30,page=None):
+        end=time.time()+sec
+        while time.time()<end:
+            try:
+                if cond(): return True
+            except Exception: pass
+            (page or pg).wait_for_timeout(400)
+        return False
+    def b36(n):
+        out=""
+        while True:
+            out="0123456789abcdefghijklmnopqrstuvwxyz"[n%36]+out; n//=36
+            if n==0: return out
+    USDT_="0x55d398326f99059fF775485246999027B3197955"
+    xfer=lambda to,amt: "0xa9059cbb"+to[2:].lower().rjust(64,"0")+hex(int(round(amt*10**6))*10**12)[2:].rjust(64,"0")
+    mark=lambda h: (lambda q: "_t"+b36(int(q[0]))+"."+b36(int(q[1])))(node("pos",h).split())
+    def prompt_tx(page,frm):   # send exactly what the prompt on this page says, and answer with the status and the transaction's hash
+        pr=page.locator("pre.code").inner_text(); data=re.search(r"^Calldata: (0x[0-9a-fA-F]+)$",pr,re.M)
+        if data: return node("sendv",frm,re.search(r"Call contract (0x[0-9a-fA-F]{40})",pr).group(1),data.group(1),re.search(r"Value: ([\d.]+) BNB",pr).group(1)).split()
+        m=re.search(r"Send exactly ([\d.]+) BNB to (0x[0-9a-fA-F]{40})",pr); return node("sendv",frm,m.group(2),"0x",m.group(1)).split()
+    def start_wallet(to,amount,note):
+        if pg.locator("[data-kind]").count(): pg.get_by_role("button",name="Change").click(); pg.wait_for_timeout(300)
+        pg.locator("main [data-kinds]").get_by_role("button",name="From my Agentic Wallet",exact=True).click(); pg.wait_for_timeout(600)
+        pg.fill("#to",to); pg.fill("#am",amount); pg.fill("#me",note); pg.wait_for_timeout(700)
+    tr=pg.locator("[data-transfer]"); st=lambda: tr.get_attribute("data-transfer"); wr=pg.get_by_role("button",name="Write the prompt for my agent"); chk=tr.get_by_role("button",name=re.compile("^Check"))
+    def paste(h):
+        if pg.locator("#tx").count()==0: tr.get_by_role("button",name="Paste the transaction ID").click(); pg.wait_for_timeout(200)
+        pg.fill("#tx",h); chk.click(); until(lambda: st()=="found" or chk.inner_text()=="Check this transaction",25); pg.wait_for_timeout(300); return tr.inner_text()
+    go("me",900); n0=int(node("count")); ben0=int(node("usdt",BEN))
+    pg.get_by_role("button",name="Send an IOU to a friend").click(); pg.wait_for_timeout(400); pg.locator("[data-send-sheet]").get_by_role("button",name="From my Agentic Wallet",exact=True).click(); pg.wait_for_timeout(600)
+    pg.fill("#to",BEN); pg.fill("#am","0.3"); pg.fill("#me","Bus card"); pg.wait_for_timeout(700)
+    ok("wallet: Send and 'I already sent it' appear once the boxes are right, and the IOU waits",st()=="idle" and tr.get_by_role("button",name="Send 0.3 USDT").count()==1 and tr.get_by_role("button",name="I already sent it").count()==1 and wr.is_disabled(),tr.inner_text())
+    tr.get_by_role("button",name="I already sent it").click(); ok("wallet: nothing was sent, so the look at the chain finds nothing and asks for the transaction ID",until(lambda: st()=="ask") and pg.locator("#tx").count()==1,tr.inner_text())
+    t=paste("0x"+"12"*32); ok("wallet, pasted ID: one the chain does not have is refused","does not have that transaction yet" in t and st()!="found",t[-220:])
+    h=node("sendh",BEN,USDT_,xfer(CAT,0.3)).split()[-1]; t=paste(h); ok("wallet, pasted ID: someone else's transfer is refused","not from your Agentic Wallet" in t and st()!="found",t[-220:])
+    h_cat=node("sendh",ANA,USDT_,xfer(CAT,0.3)).split()[-1]; t=paste(h_cat); ok("wallet, pasted ID: my own transfer to another address is refused","went to a different address" in t and st()!="found",t[-220:])
+    r=node("sendh",ANA,USDT_,xfer(BEN,5000)).split(); t=paste(r[-1]); ok("wallet, pasted ID: a transfer that failed on the chain is refused",r[0]=="reverted" and "failed, so no money moved" in t and st()!="found",(r[0],t[-220:]))
+    h=node("sendh",ANA,USDT_,"0x095ea7b3"+C_[2:].lower().rjust(64,"0")+"0"*64).split()[-1]; t=paste(h); ok("wallet, pasted ID: a transaction that is not a transfer is refused","not a plain transfer" in t and st()!="found",t[-220:])
+    ok("wallet: none of that moved a cent to ben, and no IOU was written",int(node("usdt",BEN))==ben0-3*10**17 and int(node("count"))==n0 and wr.is_disabled(),(int(node("usdt",BEN))-ben0,int(node("count"))-n0)); ben0=int(node("usdt",BEN))   # ben's own 0.3 to cat, above, is the only thing that left his wallet
+    tr.get_by_role("button",name="Send 0.3 USDT").click(); pg.wait_for_timeout(600); pr=pg.locator("pre.code").inner_text()
+    ok("wallet: the Send prompt is a plain transfer of exactly 0.3 USDT to ben, on the token itself, with no approval","Call contract "+USDT_ in pr and "transfer(address,uint256)" in pr and "Calldata: "+xfer(BEN,0.3) in pr and "Value: 0 BNB" in pr and "approve(" not in pr and "Do not execute until I confirm" in pr,pr)
+    r=prompt_tx(pg,ANA); h_ok=r[-1]; ok("wallet: after Send, the site finds the transfer on the chain by itself",r[0]=="success" and confirm(),r); ok("wallet: the sheet says so","Found your transfer. Now write the IOU." in pg.locator("[role=dialog]").inner_text()); done()
+    ok("wallet: the money went straight from my wallet to ben's, exactly 0.3 USDT",int(node("usdt",BEN))-ben0==3*10**17,int(node("usdt",BEN))-ben0)
+    ok("wallet: the page shows the transfer it found, and the IOU can now be written",st()=="found" and "Found your transfer: 0.3 USDT to ben" in tr.inner_text() and wr.is_enabled(),tr.inner_text())
+    wr.click(); until(lambda: pg.locator("pre.code").count()==1,15); pr=pg.locator("pre.code").inner_text(); mk=mark(h_ok)
+    ok("wallet: the IOU prompt ends the note with the place of that very transfer on the chain",f'memo = "Bus card {mk}"' in pr and "createIOU(" in pr and "moves no money" in pr,(mk,pr[:420]))
+    ok("wallet: send the IOU",act(ANA)); done(); idA=int(node("count")); x=json.loads(node("iou",idA))
+    ok("wallet: once the IOU is written, that transfer is no longer attached to the form",until(lambda: st()=="idle",15) and f"now marked on IOU No. {idA}" in tr.inner_text() and wr.is_disabled(),tr.inner_text())
+    ok("wallet: on the chain the IOU names ben and 0.3 USDT, is waiting for him, and its note carries the mark",idA==n0+1 and x["creditor"]==ANA and x["debtor"]==BEN and x["amount"]==str(3*10**17) and x["memo"]=="Bus card "+mk and x["status"]==0,x)
+    go("me",900); row=pg.locator("li:has(> div.line)",has_text="Bus card"); ok("wallet: my list shows the note without the mark",row.count()==1 and "_t" not in row.inner_text(),row.inner_text() if row.count() else main()[-300:])
+    row.get_by_role("button",name="Details").click(); pg.wait_for_timeout(200); ok("wallet: its details say it was paid from an Agentic Wallet","From an Agentic Wallet. The transfer is marked on this IOU." in row.inner_text(),row.inner_text()[-200:])
+    # the same transfer cannot back a second IOU
+    go("new",700); start_wallet(BEN,"0.3","Again")
+    ok("wallet: a transfer already marked on an IOU is not offered again",st()=="idle" and wr.is_disabled(),tr.inner_text())
+    tr.get_by_role("button",name="I already sent it").click(); a1=until(lambda: st()=="ask"); t=paste(h_ok)
+    ok("wallet: the look does not take it either, and its transaction ID is refused with that IOU's number",a1 and st()=="ask" and f"already used in IOU No. {idA}" in t and wr.is_disabled(),t[-220:])
+    # BNB works the same way: a plain transfer with a value and no data
+    pg.locator("fieldset label",has_text="BNB").click(); pg.fill("#am","0.0002"); pg.fill("#me","Tea money"); pg.wait_for_timeout(700); bnb0=int(node("bnb",BEN))
+    tr.get_by_role("button",name="Send 0.0002 BNB").click(); pg.wait_for_timeout(600); pr=pg.locator("pre.code").inner_text()
+    ok("wallet, BNB: the Send prompt is a plain transfer of the exact value, with no contract call",f"Send exactly 0.0002 BNB to {BEN} (ben)" in pr and "Value: 0.0002 BNB" in pr and "Calldata" not in pr and "Do not execute until I confirm" in pr,pr)
+    r=prompt_tx(pg,ANA); h_bnb=r[-1]; ok("wallet, BNB: the site finds the plain BNB transfer by itself",r[0]=="success" and confirm(),r); done()
+    ok("wallet, BNB: ben received exactly that",int(node("bnb",BEN))-bnb0==2*10**14,int(node("bnb",BEN))-bnb0)
+    wr.click(); until(lambda: pg.locator("pre.code").count()==1,15); pr=pg.locator("pre.code").inner_text()
+    ok("wallet, BNB: the IOU is in BNB for the same amount, with that transfer's mark","asset = BNB" in pr and "amount = 0.0002 BNB" in pr and f'memo = "Tea money {mark(h_bnb)}"' in pr,pr[:420]); ok("wallet, BNB: send the IOU",act(ANA)); done(); idB=int(node("count"))
+    # IOUs made straight on the contract, around the site: none of them can show as checked on the friend's device
+    h2=node("sendh",ANA,USDT_,xfer(BEN,0.3)).split()[-1]   # a real, unused transfer of 0.3 from me to ben
+    mk_n=lambda memo,amount: (node("call",ANA,"createIOU",json.dumps([BEN,1,str(amount)+"n",5,memo])), int(node("count")))[1]
+    idN=mk_n("Snack",10**17)                         # no mark at all
+    idU=mk_n("Twice "+mk,3*10**17)                   # the mark of a transfer an earlier IOU already used
+    idO=mk_n("Other "+mark(h_cat),3*10**17)          # a real transfer of mine, but to someone else
+    idX=mk_n("Nowhere _t1.2s",3*10**17)              # a place on the chain that holds no such transaction
+    idL=mk_n("Less "+mark(h2),2*10**17)              # a real transfer to ben, but of a different amount than the IOU
+    node("call",BEN,"createIOU",json.dumps([ANA,1,str(10**17)+"n",5,"Old debt"])); idD=int(node("count")); node("call",ANA,"acceptIOU",json.dumps([f"{idD}n"]))
+    node("sendh",ANA,USDT_,"0x095ea7b3"+C_[2:].lower().rjust(64,"0")+hex(10**17)[2:].rjust(64,"0")); h_rep=node("callh",ANA,"repay",json.dumps([f"{idD}n"])).split()
+    idR=mk_n("Repay "+mark(h_rep[-1]),10**17)        # my own repayment to ben through the contract, dressed up as a loan
+    ok("the stand-in IOUs for the next checks are on the chain",h_rep[0]=="success" and [json.loads(node("iou",i))["status"] for i in (idN,idU,idO,idX,idL,idR)]==[0]*6,(h_rep,idN,idR))
+    cB=b.new_context(viewport={"width":390,"height":844}); pB=cB.new_page(); eB=[]; pB.on("pageerror",lambda e: eB.append(str(e)[:200])); pB.on("console",lambda m: m.type=="error" and "Failed to load resource" not in m.text and "ERR_FAILED" not in m.text and eB.append(m.text[:200]))
+    def prove(page,who):   # a member opens their profile on a new device: one small transaction from their own wallet
+        page.goto(U+"start"); page.wait_for_timeout(2500)
+        for _ in range(3): page.get_by_role("button",name="I did this").first.click(); page.wait_for_timeout(150)
+        page.fill("#aw",who); page.get_by_role("button",name="Continue").click(); page.wait_for_timeout(2200)
+        node("sendh",who,C_,re.search(r"^Calldata: (0x[0-9a-fA-F]+)$",see(page),re.M).group(1))
+        return until(lambda: "agentiou.proof" in page.evaluate("Object.keys(localStorage)"),25,page)
+    ok("ben opens his profile on his own device",prove(pB,BEN)); pB.wait_for_timeout(3500); pB.evaluate("location.hash='me'"); pB.wait_for_timeout(1500)
+    item=lambda i: pB.locator(f"[data-iou='{i}']"); chk_of=lambda i: item(i).get_attribute("data-check")
+    until(lambda: all(chk_of(i) not in (None,"checking") for i in (idA,idB,idN,idU,idO,idX,idL,idR)),45,pB)
+    ok("friend's device: the Inbox reads the marked transfer from the chain itself and shows it as checked, with no tick needed",chk_of(idA)=="ok" and "Checked: 0.3 USDT from ana reached your Agentic Wallet." in item(idA).inner_text() and item(idA).locator("input[type=checkbox]").count()==0 and item(idA).get_by_role("button",name="Accept").is_enabled(),item(idA).inner_text() if item(idA).count() else pB.inner_text("main")[:300])
+    ok("friend's device: the BNB one is checked the same way",chk_of(idB)=="ok" and "Checked: 0.0002 BNB from ana reached your Agentic Wallet." in item(idB).inner_text(),item(idB).inner_text() if item(idB).count() else "")
+    ok("friend's device: an IOU with no mark reads 'Paid another way', and Accept waits for a tick",chk_of(idN)=="none" and "Paid another way. Make sure you got the money before you accept." in item(idN).inner_text() and item(idN).get_by_role("button",name="Accept").is_disabled(),item(idN).inner_text() if item(idN).count() else "")
+    for i,why in ((idU,"the mark of a transfer that an earlier IOU already used"),(idO,"a real transfer that went to someone else"),(idX,"a place on the chain that holds no such transaction"),(idL,"a real transfer of a different amount"),(idR,"a repayment through the contract, dressed up as a loan")):
+        ok(f"friend's device: {why} does not show as checked",chk_of(i)=="bad" and "No transfer found for this IOU. Accept only if you really owe it." in item(i).inner_text() and "Checked" not in item(i).inner_text() and item(i).get_by_role("button",name="Accept").is_disabled(),(chk_of(i),item(i).inner_text()[:200] if item(i).count() else ""))
+    item(idU).get_by_label("I really owe this.").check(); ok("friend's device: the tick is what turns Accept on for an unchecked IOU",item(idU).get_by_role("button",name="Accept").is_enabled()); item(idU).get_by_label("I really owe this.").uncheck()
+    # the chain does not answer the question about that one transaction: the Inbox says so, lets ben decide, and keeps asking
+    pB.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('agentiou.ok.')).forEach(k=>localStorage.removeItem(k))")
+    def gate2(r):
+        try: r.abort() if "eth_getTransactionByBlockNumberAndIndex" in (r.request.post_data or "") else r.continue_()
+        except Exception: pass   # the page moved on while the request was held
+    pB.route(re.compile(r".*127\.0\.0\.1:8547.*"),gate2); pB.reload(); pB.wait_for_timeout(3500); pB.evaluate("location.hash='me'"); pB.wait_for_timeout(1500)
+    ok("friend's device: when the chain does not answer, the Inbox says it cannot check and asks for the tick instead",until(lambda: chk_of(idB)=="down",40,pB) and "Can't check the transfer right now. Look in your Agentic Wallet before you accept." in item(idB).inner_text() and item(idB).get_by_role("button",name="Accept").is_disabled() and item(idB).get_by_label("I really owe this.").count()==1,item(idB).inner_text() if item(idB).count() else "no item")
+    pB.unroute(re.compile(r".*127\.0\.0\.1:8547.*")); ok("friend's device: it keeps asking, and shows the transfer as checked once the chain answers",until(lambda: chk_of(idB)=="ok" and chk_of(idA)=="ok",40,pB) and "Checked: 0.0002 BNB from ana" in item(idB).inner_text(),(chk_of(idA),chk_of(idB)))
+    item(idA).get_by_role("button",name="Accept").click(); pB.wait_for_timeout(600); rB=prompt_tx(pB,BEN); pB.get_by_role("button",name="I confirmed in my agent").click()
+    ok("friend accepts the checked IOU from his own device, and it is active on the chain",rB[0]=="success" and until(lambda: pB.locator("[role=dialog]").get_by_role("button",name="Done").count()==1,30,pB) and json.loads(node("iou",idA))["status"]==1,rB); pB.get_by_role("button",name="Done").click()
+    # a transfer older than a day cannot start a new IOU, on either side
+    h_old=node("sendh",ANA,USDT_,xfer(BEN,0.1)).split()[-1]; mk_old=mark(h_old); node("warp",25*3600)
+    pg.reload(); pg.wait_for_timeout(3500); go("new",800); start_wallet(BEN,"0.1","Late")
+    tr.get_by_role("button",name="I already sent it").click(); a1=until(lambda: st()=="ask"); t=paste(h_old)
+    ok("wallet: a transfer older than 24 hours is not taken, by the look or by its transaction ID",a1 and st()=="ask" and "older than 24 hours" in t and wr.is_disabled(),t[-220:])
+    idS=mk_n("Stale "+mk_old,10**17); pB.reload(); pB.wait_for_timeout(3500); pB.evaluate("location.hash='me'"); pB.wait_for_timeout(1500); until(lambda: chk_of(idS) not in (None,"checking"),40,pB)
+    ok("friend's device: an IOU that marks a transfer made more than a day before it does not show as checked",chk_of(idS)=="bad" and item(idS).get_by_role("button",name="Accept").is_disabled(),(chk_of(idS),item(idS).inner_text()[:160] if item(idS).count() else ""))
+    ok("friend's device: checking transfers keeps nothing new on the device",sorted(k for k in pB.evaluate("Object.keys(localStorage)") if k.startswith("agentiou.") and k not in ("agentiou.ask","agentiou.sound","agentiou.reduce"))==["agentiou.me","agentiou.proof","agentiou.seal"],pB.evaluate("Object.keys(localStorage)"))
+    ok("my device: lending from the wallet keeps nothing new on the device either",sorted(k for k in keys() if k.startswith("agentiou.") and k not in ("agentiou.ask",))==["agentiou.me","agentiou.proof","agentiou.seal"],keys())
+    ok("friend's device: no script errors",not eB,eB[:3]); cB.close()
     ok("the page only ever talked to its own host and the chain",hosts<={"127.0.0.1:4175","127.0.0.1:8547"},hosts); ok("no script errors",not errs,errs[:3]); b.close()
 finally:
     srv.terminate(); anvil.terminate()

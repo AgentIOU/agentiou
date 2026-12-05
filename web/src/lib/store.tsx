@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BNB_USD, DAY, DEMO, HAS_ME, saveMe, storedProof, setBnbUsd, baseLevel, dayOf, isRestricted, live, DESIGNS, LEVELS, ME, MART, TIERS, claimable, levelOf, score, seedIous, seedOffers, seedUsers, viewOf, type Asset, type Iou, type Offer, type User } from './data'
+import type { Kind } from './kind'
 
 
 // One store, two sources. Live (a contract address was set at build time): every number is read from the contract and nothing here changes it.
@@ -20,9 +21,10 @@ interface Store {
   tray: TrayReq | null; openTray: (t: TrayReq) => void; closeTray: () => void
   toasts: Toast[]; toast: (text: string, kind?: Toast['kind']) => void; dropToast: (id: number) => void
   act: { join: (nick: string) => void; takeOffer: (id: number) => string | void; repay: (id: number) => string | void; accept: (id: number) => string | void; decline: (id: number) => void; cancel: (id: number) => void
-    create: (debtor: string, asset: Asset, amount: number, days: number, memo: string) => string | void; claim: (tier: number) => string | void; checkIn: () => string | void; mint: (design: number) => string | void; setNick: (n: string) => void; demoOverdue: () => void }
+    create: (debtor: string, asset: Asset, amount: number, days: number, memo: string, tx?: Iou['tx']) => string | void; claim: (tier: number) => string | void; checkIn: () => string | void; mint: (design: number) => string | void; setNick: (n: string) => void; demoOverdue: () => void }
   last: { levelUp?: number; badge?: string }
   draftTo: string; setDraftTo: (a: string) => void
+  /** how the IOU being written was paid: picked on the sheet, kept while the form is open */ draftKind: Kind | null; setDraftKind: (k: Kind | null) => void
 }
 /** Shown as "me" on the live site until this device's address has joined. */
 const BLANK: User = { address: ME, nickname: 'guest', no: 0, joinedAt: 0, onTime: 0, late: 0, defaults: 0, people: 0, xp: 0, claimed: [0, 0, 0], pocket: [0, 0, 0], stickers: {}, badges: {}, checkDays: 0, lastCheck: 0 }
@@ -36,13 +38,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [chainState, setChainState] = useState<{ loaded: boolean; down: boolean; holds: boolean | null; credit: number; shop: number; print: string }>({ loaded: DEMO, down: false, holds: null, credit: 0, shop: DEMO ? Infinity : 0, print: '' })
   // a visitor starts as a guest: free to look at everything, with every action switched off until they join.
   // (tests open the demo as an existing member with ?demo=member)
-  const [demoJoined, setJoined] = useState(() => DEMO && ['member', 'busy', 'restricted', 'crowd'].includes(new URLSearchParams(location.search).get('demo') ?? ''))   // joining happens once; after it the header shows the profile instead of the join button
+  const [demoJoined, setJoined] = useState(() => DEMO && ['member', 'busy', 'restricted', 'crowd', 'cash'].includes(new URLSearchParams(location.search).get('demo') ?? ''))   // joining happens once; after it the header shows the profile instead of the join button
   // the clickable preview build carries a Guest / Member switch (App.tsx); it tells the demo which one to be. Never in the real site: the flag is off there.
   useEffect(() => { if (import.meta.env.VITE_PREVIEW_SWITCH !== '1' || !DEMO) return; const on = (e: Event) => setJoined(!!(e as CustomEvent).detail); addEventListener('agentiou-preview', on); return () => removeEventListener('agentiou-preview', on) }, [])
   const [tray, setTray] = useState<TrayReq | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [last, setLast] = useState<Store['last']>({})
   const [draftTo, setDraftTo] = useState('')
+  const [draftKind, setDraftKind] = useState<Kind | null>(null)
   const seq = useRef(100)
   // which accounts have IOUs past due right now (the contract works this out the same way)
   live.overdue = new Map()
@@ -113,7 +116,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     decline: (id) => setIous((l) => l.map((q) => (q.id === id ? { ...q, status: 'Declined' } : q))),
     cancel: (id) => setIous((l) => l.map((q) => (q.id === id && q.status === 'Pending' ? { ...q, status: 'Cancelled' } : q))),
-    create: (debtor, asset, amount, days, memo) => { if (isRestricted(ME)) return RESTRICTED; const now = Date.now(); setIous((l) => [...l, { id: ++seq.current, creditor: ME, debtor, asset, amount, usd: asset === 'BNB' ? amount * BNB_USD : amount, createdAt: now, dueAt: now + days * DAY, status: 'Pending', memo }]) },
+    create: (debtor, asset, amount, days, memo, tx) => { if (isRestricted(ME)) return RESTRICTED; const now = Date.now(); setIous((l) => [...l, { id: ++seq.current, creditor: ME, debtor, asset, amount, usd: asset === 'BNB' ? amount * BNB_USD : amount, createdAt: now, dueAt: now + days * DAY, status: 'Pending', memo, tx }]) },
     claim: (tier) => {
       if (hasOverdue(ME)) return 'You have an overdue IOU. Repay it to unlock vouchers.'
       if (claimable(me)[tier] < 1) return `You need more XP for a ${TIERS[tier]} voucher.`
@@ -162,9 +165,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // the proof kept on this device is checked again on every load; one that does not hold is forgotten
   useEffect(() => { if (DEMO || !HAS_ME || !storedProof) return; let live = true; import('./proof').then((m) => m.proofHolds(storedProof!)).then((ok) => { if (live && !ok) saveMe(null) }).catch(() => undefined); return () => { live = false } }, [])
   useEffect(() => { if (DEMO) return; const go = () => { if (!document.hidden) refresh().catch(() => undefined) }; go(); const id = setInterval(go, 20_000); return () => clearInterval(id) }, [refresh])
-  const v = useMemo<Store>(() => ({ users, ious, offers, me, joined, loaded: chainState.loaded, chainDown: chainState.down, holdsAgentId: chainState.holds, credit: chainState.credit, shopFunds: chainState.shop, print: chainState.print, refresh, user, name, owed, hasOverdue, restricted: isRestricted, whyNotBorrow, whyNotSend, whyNotTake, tray, openTray: setTray, closeTray: () => setTray(null), toasts, toast, dropToast: (id) => setToasts((t) => t.filter((x) => x.id !== id)), act, last, draftTo, setDraftTo }),
+  const v = useMemo<Store>(() => ({ users, ious, offers, me, joined, loaded: chainState.loaded, chainDown: chainState.down, holdsAgentId: chainState.holds, credit: chainState.credit, shopFunds: chainState.shop, print: chainState.print, refresh, user, name, owed, hasOverdue, restricted: isRestricted, whyNotBorrow, whyNotSend, whyNotTake, tray, openTray: setTray, closeTray: () => setTray(null), toasts, toast, dropToast: (id) => setToasts((t) => t.filter((x) => x.id !== id)), act, last, draftTo, setDraftTo, draftKind, setDraftKind }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [users, ious, offers, joined, chainState, refresh, tray, toasts, last, draftTo])
+    [users, ious, offers, joined, chainState, refresh, tray, toasts, last, draftTo, draftKind])
   return <Ctx.Provider value={v}>{children}</Ctx.Provider>
 }
 export { score, levelOf }

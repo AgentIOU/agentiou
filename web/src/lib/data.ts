@@ -19,7 +19,7 @@ export const DAY = 86400_000
 export type Asset = 'BNB' | 'USDT'
 export type Status = 'Pending' | 'Active' | 'Repaid' | 'Declined' | 'Cancelled'
 export type Tier = 'Common' | 'Rare' | 'Legendary'
-export interface Iou { id: number; creditor: string; debtor: string; asset: Asset; amount: number; /** the exact on-chain amount in wei, on the live site */ raw?: string; usd: number; createdAt: number; dueAt: number; repaidAt?: number; status: Status; memo: string; offerId?: number }
+export interface Iou { id: number; creditor: string; debtor: string; asset: Asset; amount: number; /** the exact on-chain amount in wei, on the live site */ raw?: string; usd: number; createdAt: number; dueAt: number; repaidAt?: number; status: Status; /** the note as the person wrote it, without the transfer mark */ memo: string; offerId?: number; /** the transfer marked on this IOU: its block and its place in the block */ tx?: { block: number; index: number } }
 export interface Mint { edition: number; block: number; time: number }
 export interface User { address: string; nickname: string; no: number; joinedAt: number; onTime: number; late: number; defaults: number; people: number; xp: number; claimed: [number, number, number]; pocket: [number, number, number]; stickers: Record<number, Mint>; badges: Record<string, number>; checkDays: number; lastCheck: number; good?: number; /** shop loans taken today (the contract allows two a day) */ takesToday?: number }
 export interface Offer { id: number; design: number; title: string; asset: Asset; price: number; termDays: number; stock: number; taken: number }
@@ -137,13 +137,15 @@ export const seedIous = (): Iou[] => [
   i(4, MIRA, ME, 'USDT', 2, -3, -1, 'Repaid', 'Lunch', -1.6),
   i(5, RAFI, ME, 'BNB', 0.0004, -0.2, 1.8, 'Active', 'Phone top-up'),
   i(6, MIRA, ME, 'USDT', 2, -1, 5, 'Active', 'Notebook'),
-  i(7, SAM, ME, 'USDT', 1.5, -0.1, 7, 'Pending', 'Coffee beans'),
+  { ...i(7, SAM, ME, 'USDT', 1.5, -0.1, 7, 'Pending', 'Coffee beans'), tx: { block: 71204418, index: 37 } },   // sam sent it from his Agentic Wallet: the Inbox shows it as checked
   i(8, ME, LINA, 'USDT', 0.5, -2, 4, 'Active', 'Print shop'),
   i(9, MIRA, OMAR, 'USDT', 0.5, -9, -2, 'Active', 'Groceries'),
   i(10, RAFI, OMAR, 'USDT', 0.3, -6, -1, 'Active', 'Data pack'),
   // ?demo=restricted: a member with two IOUs past due, so the account is Restricted (tests use it; nothing links to it)
   // ?demo=crowd: five open IOUs between the extra members and one Promise Mart loan, so the town's pages have different boats (tests use it)
   ...(MODE === 'crowd' ? [[1, 10, 2], [8, 3, 4], [13, 20, 6], [18, 7, 9], [23, 15, 12]].map(([d, c, due], k) => i(31 + k, addr(0x9000 + c), addr(0x9000 + d), 'USDT', 0.2, -1, due, 'Active', 'Lunch')).concat([i(36, MART, addr(0x9000 + 5), 'USDT', 0.05, -1, 2, 'Active', 'Good for one sticker', undefined, 2)]) : []),
+  // ?demo=cash: one more request in the Inbox, paid another way, so it carries no transfer mark (tests use it; nothing links to it)
+  ...(MODE === 'cash' ? [i(23, RAFI, ME, 'USDT', 0.4, -0.1, 5, 'Pending', 'Shared taxi')] : []),
   ...(MODE === 'restricted' ? [i(21, addr(0x6f2), ME, 'USDT', 0.2, -6, -2, 'Active', 'Snacks'), i(22, addr(0x7a8), ME, 'USDT', 0.3, -5, -1, 'Active', 'Bus card')] : []),
   // ?demo=busy: a member with many open IOUs, to see the harbour at its biggest (tests use it; nothing links to it)
   ...(BUSY ? [i(11, addr(0x6f2), ME, 'USDT', 0.2, -1, 1, 'Active', 'Snacks'), i(12, ME, addr(0x7a8), 'USDT', 0.4, -1, 2, 'Active', 'Stickers'), i(13, addr(0x7a8), ME, 'USDT', 0.3, -2, 3, 'Active', 'Bus card'), i(14, ME, SAM, 'USDT', 0.6, -1, 6, 'Active', 'Coffee'),

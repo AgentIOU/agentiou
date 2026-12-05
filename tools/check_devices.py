@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 import os
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repository folder
 CHROME = os.environ.get("CHROME", "/usr/bin/google-chrome")
-ROOT=BASE+"/web/dist-preview"; U="http://127.0.0.1:4173/index.html?demo=member#"; G="http://127.0.0.1:4173/index.html#"   # U: the demo as a member; G: as a first-time guest
+ROOT=os.environ.get("ROOT") or BASE+"/web/dist-preview"; U="http://127.0.0.1:4173/index.html?demo=member#"; G="http://127.0.0.1:4173/index.html#"   # U: the demo as a member; G: as a first-time guest
 MIRA="0xde300000000000000000000000000000000002b7"; ME="0xde30000000000000000000000000000000000142"
 PAGES=["home","start","me","mart","tasks","new","board","proof","about","legal","u-"+MIRA,"nowhere"]
 res=[]
@@ -22,6 +22,25 @@ try:
         if ov>0 or cut: bad.append((pg_[:8],ov,cut))
         pg.close()
       ok(f"{w}px wide: all 12 pages fit, header and tab bar not cut",not bad,bad); ctx.close()
+    # A page can "fit" and still lose its right edge: when a block refuses to shrink, the page clips it instead of scrolling sideways.
+    # So on narrow phones every piece of text, box and button in the page must end inside the screen (decoration and side-scrolling strips aside).
+    CUT="""()=>{const skip=(e)=>{for(let n=e;n&&n.tagName!=='MAIN'&&n!==document.body;n=n.parentElement){if(n.getAttribute('aria-hidden')==='true')return true;if(n!==e&&getComputedStyle(n).overflowX!=='visible')return true}return false};
+     const out=[];for(const e of document.querySelectorAll('main *')){const r=e.getBoundingClientRect();if(!(r.width>0&&r.height>0)||r.right<=innerWidth+1)continue;if(getComputedStyle(e).position==='fixed')continue;
+      const txt=(e.innerText||e.value||'').trim();if(!txt&&!/^(INPUT|BUTTON|TEXTAREA)$/.test(e.tagName))continue;if(skip(e))continue;if([...e.children].some(k=>k.getBoundingClientRect().right>innerWidth+1))continue;
+      out.push(e.tagName.toLowerCase()+' "'+txt.slice(0,20)+'" ends at '+Math.round(r.right))}return out.slice(0,3)}"""
+    for w,h in ((320,640),(360,740)):
+      ctx=b.new_context(viewport={"width":w,"height":h},is_mobile=True,has_touch=True,reduced_motion="reduce"); bad=[]
+      for base in (U,G):
+        for pg_ in PAGES:
+          pg=ctx.new_page(); pg.goto(base+pg_); pg.wait_for_timeout(900); v=pg.evaluate(CUT)
+          if v: bad.append((pg_[:8],v))
+          pg.close()
+      ok(f"{w}px wide: nothing in any page is cut off on the right (member and guest)",not bad,bad[:3])
+      for way in ("From my Agentic Wallet","Paid another way"):   # the Send IOU form, empty and filled
+        pg=ctx.new_page(); pg.goto(U+"me"); pg.wait_for_timeout(1000); pg.get_by_role("button",name="Send an IOU to a friend").tap(); pg.wait_for_timeout(500); sheet=pg.evaluate(CUT.replace("'main *'","'[data-send-sheet] *'").replace("n.tagName!=='MAIN'&&",""))
+        pg.locator("[data-send-sheet]").get_by_role("button",name=way,exact=True).tap(); pg.wait_for_timeout(700); v0=pg.evaluate(CUT); pg.fill("#to",MIRA); pg.fill("#am","4.999999"); pg.fill("#me","x"*30); pg.wait_for_timeout(400); v1=pg.evaluate(CUT)
+        ok(f"{w}px wide: the Send IOU sheet and form ({way}) end inside the screen, empty and filled",not sheet and not v0 and not v1,(sheet,v0,v1)); pg.close()
+      ctx.close()
     # Android phone emulation (Pixel 7, Chrome): tab bar reaches every app page, touch flows work
     ctx=b.new_context(**p.devices["Pixel 7"]); pg=ctx.new_page(); errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
     pg.goto(U+"home"); pg.wait_for_timeout(2500)

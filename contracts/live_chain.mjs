@@ -2,6 +2,7 @@
 //   node live_chain.mjs setup                      deploy stand-ins + AgentIOU, open the three shop offers, print addresses
 //   node live_chain.mjs send <from> <to> <data> <bnb>   send exactly the call a site prompt describes (what the agent wallet would do)
 //   node live_chain.mjs join <from> <nickname> | warp <seconds> | user <address>
+//   node live_chain.mjs sendv|callh|pos|iou|count|bnb   small helpers for the transfer checks (see below)
 import fs from 'fs'
 import { createTestClient, http, publicActions, walletActions, parseEther } from 'viem'
 import { foundry } from 'viem/chains'
@@ -27,6 +28,12 @@ if (cmd === 'setup') {
 } else {
   const { contract } = JSON.parse(fs.readFileSync(state, 'utf8'))
   if (cmd === 'sendh') { const hash = await c.sendTransaction({ account: a[0], to: a[1], data: a[2], value: 0n, gas: 3_000_000n, ...(a[3] === 'legacy' ? { type: 'legacy' } : {}) }); const r = await c.waitForTransactionReceipt({ hash }); console.log(r.status + ' ' + hash) }   // the same, answering with the hash too; 'legacy' sends the kind of transaction the Agentic Wallet sends
+  else if (cmd === 'sendv') { const hash = await c.sendTransaction({ account: a[0], to: a[1], data: a[2], value: parseEther(a[3] || '0'), gas: 3_000_000n }); const r = await c.waitForTransactionReceipt({ hash }); console.log(r.status + ' ' + hash) }   // like send, answering with the hash too (a plain BNB transfer has a value and no data)
+  else if (cmd === 'callh') { const hash = await c.writeContract({ address: contract, abi: A, functionName: a[1], args: JSON.parse(a[2] || '[]').map((v) => (typeof v === 'string' && /^\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v)), account: a[0], gas: 3_000_000n }); const r = await c.waitForTransactionReceipt({ hash }); console.log(r.status + ' ' + hash) }   // a contract call, answering with the hash
+  else if (cmd === 'pos') { const t = await c.getTransaction({ hash: a[0] }); console.log(`${t.blockNumber} ${t.transactionIndex}`) }   // where a transaction sits: its block and its place in it
+  else if (cmd === 'iou') { const x = await c.readContract({ address: contract, abi: A, functionName: 'getIOU', args: [BigInt(a[0])] }); console.log(JSON.stringify({ creditor: x.creditor, debtor: x.debtor, asset: x.asset, status: x.status, amount: x.amount.toString(), memo: x.memo })) }
+  else if (cmd === 'count') { const s = await c.readContract({ address: contract, abi: A, functionName: 'stats' }); console.log(String(s[1])) }   // how many IOUs exist
+  else if (cmd === 'bnb') { console.log((await c.getBalance({ address: a[0] })).toString()) }
   else if (cmd === 'send') { const r = await c.waitForTransactionReceipt({ hash: await c.sendTransaction({ account: a[0], to: a[1], data: a[2], value: parseEther(a[3] || '0'), gas: 3_000_000n }) }); console.log(r.status) }
   else if (cmd === 'join') { await w(a[0], contract, A, 'join', [a[1]]); console.log('success') }
   else if (cmd === 'call') { await w(a[0], contract, A, a[1], JSON.parse(a[2] || '[]').map((v) => (typeof v === 'string' && /^\d+n$/.test(v) ? BigInt(v.slice(0, -1)) : v))); console.log('success') }
