@@ -43,7 +43,11 @@ Built for the Binance Wallet × BNB Chain **Agent ID Hackathon** (Nov 18 to Dec 
 
 The site never connects to a wallet. For every action it writes a plain-text prompt with the exact call or transfer; the person pastes it into their own Binance Agentic Wallet (Binance AI Pro), which shows a preview and waits for their confirmation.
 
+<p align="center"><img src="docs/media/send-iou.gif" alt="Sending an IOU on a phone: choosing how the money was paid, sending 2 USDT from the Agentic Wallet, the site finding the transfer, and the borrower's Inbox showing it as checked (demo data)" width="300"></p>
+
 **Lending to a friend.** "Send an IOU" offers two ways. *From my Agentic Wallet:* the lender sends USDT or BNB straight to the friend (the site writes that prompt too), then the site finds the transfer on-chain and writes its place into the IOU's note. The friend's device reads that transaction again and shows "Checked" only when it is the lender's own transfer to them, for the same token and amount, made within 24 hours and not used on another IOU. *Paid another way* (cash, bank, a shared bill or another method): no transfer is attached, and the friend ticks "I really owe this" before accepting.
+
+<p align="center"><img src="docs/media/promise-town.gif" alt="Promise Town on a phone: opening the town, zooming in, the whole town with its boats, one member's town, and the 28 parts of a town flying into place (demo data; the fly-in is an illustration)" width="300"></p>
 
 ## Promise Town, Harbour Run and Build your town
 
@@ -66,6 +70,7 @@ A Restricted account can still look at Promise Town, but cannot play Harbour Run
 4. **Open Trust** ([/trust](https://agentiou.pages.dev/trust)): paste any wallet address and press **Check**, or open the API in a browser: `https://agentiou.pages.dev/api/trust/{walletAddress}`.
 5. **Proof & Safety** lists what the contract can and cannot do, with every address.
 6. **The contract** is verified on [BscScan](https://bscscan.com/address/0x75DE83b3CE69c8eE363BE702FD3cd02e9Ab7F3f8#code): no owner, no upgrade, no pause, no fee.
+7. **With your own Agentic Wallet** (one that holds an Agent ID): press **Get IOU Verified** and follow the steps. Then take a Promise Mart loan and repay it, and open **My IOUs → Send an IOU to a friend** to see the two ways to lend described above.
 
 ## Where to look in the code
 
